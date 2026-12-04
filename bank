@@ -1,0 +1,479 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+
+class HistoriaOperacji
+{
+    private readonly List<string> _wpisy = new List<string>();
+
+    public void Dodaj(string opis)
+    {
+        _wpisy.Add($"[{DateTime.Now:HH:mm:ss}] {opis}");
+    }
+
+    public void PokazHistorie(string numerKonta)
+    {
+        Console.WriteLine($"--- Historia operacji ({numerKonta}) ---");
+        if (_wpisy.Count == 0)
+        {
+            Console.WriteLine("Brak operacji.");
+            return;
+        }
+
+        foreach (string wpis in _wpisy)
+        {
+            Console.WriteLine(wpis);
+        }
+    }
+}
+
+class KontoBankowe
+{
+    private readonly string _numerKonta;
+    public string Wlasciciel { get; set; }
+    public decimal Saldo { get; protected set; }
+    public HistoriaOperacji Historia { get; }
+
+    public KontoBankowe(string numerKonta, string wlasciciel, decimal saldoPoczatkowe)
+    {
+        _numerKonta = string.IsNullOrWhiteSpace(numerKonta) ? "BRAK-NR" : numerKonta.Trim();
+        Wlasciciel = string.IsNullOrWhiteSpace(wlasciciel) ? "Nieznany" : wlasciciel.Trim();
+        Saldo = saldoPoczatkowe >= 0 ? saldoPoczatkowe : 0;
+        Historia = new HistoriaOperacji();
+
+        if (Saldo > 0)
+        {
+            Historia.Dodaj($"Otwarcie konta ({PokazTyp()}) z saldem {Saldo} zł.");
+        }
+    }
+
+    public string PobierzNumerKonta() => _numerKonta;
+
+    public decimal PobierzSaldo() => Saldo;
+
+    public virtual string PokazTyp() => "Konto bankowe";
+
+    public virtual void PokazDane()
+    {
+        Console.WriteLine($"[{PokazTyp()}] Nr: {_numerKonta} | Właściciel: {Wlasciciel} | Saldo: {Saldo} zł");
+    }
+
+    public void PokazInformacje()
+    {
+        PokazDane();
+    }
+
+    public void Wplac(decimal kwota)
+    {
+        if (kwota > 0)
+        {
+            Saldo += kwota;
+            Historia.Dodaj($"Wpłata: +{kwota} zł (saldo: {Saldo} zł)");
+            Console.WriteLine($"Wpłacono {kwota} zł na konto użytkownika {Wlasciciel} ({_numerKonta}).");
+        }
+        else
+        {
+            Console.WriteLine("Kwota wpłaty musi być większa od zera.");
+        }
+    }
+
+    public bool Wyplac(decimal kwota)
+    {
+        if (kwota > 0 && Saldo >= kwota)
+        {
+            Saldo -= kwota;
+            Historia.Dodaj($"Wypłata: -{kwota} zł (saldo: {Saldo} zł)");
+            Console.WriteLine($"Wypłacono {kwota} zł z konta użytkownika {Wlasciciel} ({_numerKonta}).");
+            return true;
+        }
+        else
+        {
+            Console.WriteLine($"Nie udało się wypłacić {kwota} zł z konta {Wlasciciel} (brak środków lub nieprawidłowa kwota).");
+            return false;
+        }
+    }
+
+    public bool CzyStacMnie(decimal kwota)
+    {
+        return kwota > 0 && Saldo >= kwota;
+    }
+
+    public void Przelew(KontoBankowe odbiorca, decimal kwota)
+    {
+        if (odbiorca == null)
+        {
+            Console.WriteLine("Odbiorca przelewu nie istnieje.");
+            return;
+        }
+
+        if (ReferenceEquals(this, odbiorca) || _numerKonta == odbiorca.PobierzNumerKonta())
+        {
+            Console.WriteLine("Przelew na własne konto został odrzucony.");
+            return;
+        }
+
+        if (CzyStacMnie(kwota))
+        {
+            Saldo -= kwota;
+            odbiorca.Saldo += kwota;
+
+            Historia.Dodaj($"Przelew wychodzący do {odbiorca.PobierzNumerKonta()}: -{kwota} zł (saldo: {Saldo} zł)");
+            odbiorca.Historia.Dodaj($"Przelew przychodzący z {_numerKonta}: +{kwota} zł (saldo: {odbiorca.Saldo} zł)");
+
+            Console.WriteLine($"Przelano pomyślnie {kwota} zł z konta {Wlasciciel} ({_numerKonta}) na konto {odbiorca.Wlasciciel} ({odbiorca.PobierzNumerKonta()}).");
+        }
+        else
+        {
+            Console.WriteLine($"Przelew na kwotę {kwota} zł z konta {Wlasciciel} został odrzucony (brak środków lub nieprawidłowa kwota).");
+        }
+    }
+}
+
+class KontoOszczednosciowe : KontoBankowe
+{
+    private decimal _oprocentowanie;
+
+    public KontoOszczednosciowe(string numerKonta, string wlasciciel, decimal oprocentowanie, decimal saldoPoczatkowe)
+        : base(numerKonta, wlasciciel, saldoPoczatkowe)
+    {
+        UstawOprocentowanie(oprocentowanie);
+    }
+
+    public decimal Oprocentowanie
+    {
+        get => _oprocentowanie;
+        set => UstawOprocentowanie(value);
+    }
+
+    public void UstawOprocentowanie(decimal noweOprocentowanie)
+    {
+        if (noweOprocentowanie < 0)
+        {
+            Console.WriteLine("Nie można ustawić ujemnego oprocentowania! Pozostawiono poprzednią wartość.");
+            return;
+        }
+        _oprocentowanie = noweOprocentowanie;
+    }
+
+    public override string PokazTyp() => "Konto oszczędnościowe";
+
+    public override void PokazDane()
+    {
+        base.PokazDane();
+        Console.WriteLine($"   Oprocentowanie: {_oprocentowanie}%");
+    }
+
+    public void NaliczOdsetki()
+    {
+        if (Saldo <= 0 || _oprocentowanie <= 0)
+        {
+            Console.WriteLine($"Brak odsetek do naliczenia dla konta {PobierzNumerKonta()}.");
+            return;
+        }
+
+        decimal odsetki = Math.Round(Saldo * (_oprocentowanie / 100m), 2);
+        if (odsetki <= 0)
+        {
+            Console.WriteLine($"Kwota odsetek jest zbyt mała do naliczenia dla konta {PobierzNumerKonta()}.");
+            return;
+        }
+
+        Saldo += odsetki;
+        Historia.Dodaj($"Naliczono odsetki ({_oprocentowanie}%): +{odsetki} zł (saldo: {Saldo} zł)");
+        Console.WriteLine($"Naliczone odsetki dla {Wlasciciel} ({PobierzNumerKonta()}): +{odsetki} zł.");
+    }
+}
+
+class KontoFirmowe : KontoBankowe
+{
+    public string NazwaFirmy { get; set; }
+    public string Nip { get; set; }
+
+    public KontoFirmowe(string numerKonta, string wlasciciel, string nazwaFirmy, string nip, decimal saldoPoczatkowe)
+        : base(numerKonta, wlasciciel, saldoPoczatkowe)
+    {
+        NazwaFirmy = string.IsNullOrWhiteSpace(nazwaFirmy) ? "Brak nazwy" : nazwaFirmy.Trim();
+        Nip = string.IsNullOrWhiteSpace(nip) ? "0000000000" : nip.Trim();
+    }
+
+    public override string PokazTyp() => "Konto firmowe";
+
+    public void PokazDaneFirmy()
+    {
+        Console.WriteLine($"   Firma: {NazwaFirmy} | NIP: {Nip}");
+    }
+
+    public override void PokazDane()
+    {
+        base.PokazDane();
+        PokazDaneFirmy();
+    }
+
+    public bool PobierzOplate(decimal kwota)
+    {
+        if (kwota <= 0)
+        {
+            Console.WriteLine("Kwota opłaty musi być większa od zera.");
+            return false;
+        }
+
+        if (!CzyStacMnie(kwota))
+        {
+            Console.WriteLine($"Brak wystarczających środków na pobranie opłaty {kwota} zł z konta firmowego {PobierzNumerKonta()}.");
+            return false;
+        }
+
+        Saldo -= kwota;
+        Historia.Dodaj($"Pobrano opłatę ({NazwaFirmy}): -{kwota} zł (saldo: {Saldo} zł)");
+        Console.WriteLine($"Pobrano opłatę {kwota} zł z konta firmowego {NazwaFirmy} ({PobierzNumerKonta()}).");
+        return true;
+    }
+}
+
+class Bank
+{
+    private readonly List<KontoBankowe> _konta = new List<KontoBankowe>();
+
+    public void DodajKonto(KontoBankowe konto)
+    {
+        if (konto == null) return;
+        if (ZnajdzKonto(konto.PobierzNumerKonta()) != null)
+        {
+            Console.WriteLine($"Konto o numerze {konto.PobierzNumerKonta()} już istnieje.");
+            return;
+        }
+        _konta.Add(konto);
+    }
+
+    public KontoBankowe? ZnajdzKonto(string numerKonta)
+    {
+        if (string.IsNullOrWhiteSpace(numerKonta)) return null;
+        string szukany = numerKonta.Trim();
+
+        foreach (KontoBankowe konto in _konta)
+        {
+            if (string.Equals(konto.PobierzNumerKonta(), szukany, StringComparison.OrdinalIgnoreCase))
+            {
+                return konto;
+            }
+        }
+        return null;
+    }
+
+    public decimal SumaSrodkow()
+    {
+        decimal suma = 0;
+        foreach (KontoBankowe konto in _konta)
+        {
+            suma += konto.PobierzSaldo();
+        }
+        return suma;
+    }
+
+    public KontoBankowe? KontoZNajwyzszymSaldem()
+    {
+        if (_konta.Count == 0) return null;
+
+        KontoBankowe najwyzsze = _konta[0];
+        for (int i = 1; i < _konta.Count; i++)
+        {
+            if (_konta[i].PobierzSaldo() > najwyzsze.PobierzSaldo())
+            {
+                najwyzsze = _konta[i];
+            }
+        }
+        return najwyzsze;
+    }
+
+    public void PokazWszystkieKonta()
+    {
+        foreach (KontoBankowe konto in _konta)
+        {
+            konto.PokazDane();
+        }
+    }
+}
+
+class BANKOWOSC
+{
+    static void Main(string[] args)
+    {
+        // 6 kont różnych typów w tablicy KontoBankowe[]
+        KontoBankowe[] konta = new KontoBankowe[]
+        {
+            new KontoBankowe("123456", "Wiktor", 1000m),
+            new KontoBankowe("6767", "Jan", 1500m),
+            new KontoBankowe("0109", "Anna", 500m),
+            new KontoOszczednosciowe("2001", "Piotr", 4.5m, 3000m),
+            new KontoOszczednosciowe("2002", "Kasia", 3.0m, 1200m),
+            new KontoFirmowe("3001", "Marek", "TechStart Sp. z o.o.", "1234567890", 5000m)
+        };
+
+        Console.WriteLine("=== DANE WSZYSTKICH KONT ===");
+        foreach (KontoBankowe konto in konta)
+        {
+            konto.PokazDane();
+        }
+        Console.WriteLine();
+
+        // 3 wpłaty
+        Console.WriteLine("=== WPŁATY ===");
+        konta[0].Wplac(500m);
+        konta[1].Wplac(250m);
+        konta[2].Wplac(1000m);
+        Console.WriteLine();
+
+        // 2 wypłaty
+        Console.WriteLine("=== WYPŁATY ===");
+        konta[1].Wyplac(200m);
+        konta[0].Wyplac(300m);
+        Console.WriteLine();
+
+        // 2 przelewy + test przelewu na własne konto
+        Console.WriteLine("=== PRZELEWY ===");
+        konta[2].Przelew(konta[0], 700m);
+        konta[4].Przelew(konta[1], 600m);
+        konta[0].Przelew(konta[0], 100m);
+        Console.WriteLine();
+
+        // Odsetki, blokada ujemnego oprocentowania i opłata firmowa
+        Console.WriteLine("=== ODSETKI I OPŁATA FIRMOWA ===");
+        if (konta[2] is KontoOszczednosciowe ko)
+        {
+            ko.UstawOprocentowanie(-5m);
+            ko.NaliczOdsetki();
+        }
+        if (konta[4] is KontoFirmowe kf)
+        {
+            kf.PobierzOplate(250m);
+        }
+        Console.WriteLine();
+
+        // Historia operacji przynajmniej dwóch kont
+        konta[0].Historia.PokazHistorie(konta[0].PobierzNumerKonta());
+        Console.WriteLine();
+        konta[1].Historia.PokazHistorie(konta[1].PobierzNumerKonta());
+        Console.WriteLine();
+        konta[4].Historia.PokazHistorie(konta[4].PobierzNumerKonta());
+
+        // Klasa Bank + menu konsolowe
+        Bank bank = new Bank();
+        foreach (KontoBankowe konto in konta)
+        {
+            bank.DodajKonto(konto);
+        }
+
+        MenuBanku(bank);
+    }
+
+    static void MenuBanku(Bank bank) //menu wyboru banku
+    {
+        while (true)
+        {
+            Console.WriteLine("\n=== MENU BANKU ===");
+            Console.WriteLine("1. Pokaż wszystkie konta");
+            Console.WriteLine("2. Wyszukaj konto po numerze");
+            Console.WriteLine("3. Wpłać");
+            Console.WriteLine("4. Wypłać");
+            Console.WriteLine("5. Przelew");
+            Console.WriteLine("6. Nalicz odsetki");
+            Console.WriteLine("7. Pobierz opłatę (konto firmowe)");
+            Console.WriteLine("8. Pokaż historię konta");
+            Console.WriteLine("9. Suma środków i konto z najwyższym saldem");
+            Console.WriteLine("0. Wyjście");
+            Console.Write("Wybór: ");
+
+            string? wybor = Console.ReadLine()?.Trim();
+            Console.WriteLine();
+
+            switch (wybor)
+            {
+                case "1":
+                    bank.PokazWszystkieKonta();
+                    break;
+                case "2":
+                    Console.Write("Podaj numer konta: ");
+                    KontoBankowe? szukane = bank.ZnajdzKonto(Console.ReadLine() ?? "");
+                    if (szukane != null) szukane.PokazDane();
+                    else Console.WriteLine("Nie znaleziono konta.");
+                    break;
+                case "3":
+                    {
+                        KontoBankowe? k = WybierzKonto(bank, "Numer konta: ");
+                        if (k != null && WczytajKwote("Kwota: ", out decimal kwota)) k.Wplac(kwota);
+                        break;
+                    }
+                case "4":
+                    {
+                        KontoBankowe? k = WybierzKonto(bank, "Numer konta: ");
+                        if (k != null && WczytajKwote("Kwota: ", out decimal kwota)) k.Wyplac(kwota);
+                        break;
+                    }
+                case "5":
+                    {
+                        KontoBankowe? nadawca = WybierzKonto(bank, "Numer konta nadawcy: ");
+                        if (nadawca == null) break;
+                        KontoBankowe? odbiorca = WybierzKonto(bank, "Numer konta odbiorcy: ");
+                        if (odbiorca == null) break;
+                        if (WczytajKwote("Kwota przelewu: ", out decimal kwota)) nadawca.Przelew(odbiorca, kwota);
+                        break;
+                    }
+                case "6":
+                    {
+                        KontoBankowe? k = WybierzKonto(bank, "Numer konta oszczędnościowego: ");
+                        if (k is KontoOszczednosciowe ko) ko.NaliczOdsetki();
+                        else if (k != null) Console.WriteLine("To nie jest konto oszczędnościowe.");
+                        break;
+                    }
+                case "7":
+                    {
+                        KontoBankowe? k = WybierzKonto(bank, "Numer konta firmowego: ");
+                        if (k is KontoFirmowe kf && WczytajKwote("Kwota opłaty: ", out decimal oplata)) kf.PobierzOplate(oplata);
+                        else if (k != null) Console.WriteLine("To nie jest konto firmowe.");
+                        break;
+                    }
+                case "8":
+                    {
+                        KontoBankowe? k = WybierzKonto(bank, "Numer konta: ");
+                        k?.Historia.PokazHistorie(k.PobierzNumerKonta());
+                        break;
+                    }
+                case "9":
+                    Console.WriteLine($"Suma środków w banku: {bank.SumaSrodkow()} zł");
+                    KontoBankowe? najbogatsze = bank.KontoZNajwyzszymSaldem();
+                    if (najbogatsze != null)
+                    {
+                        Console.WriteLine("Konto z najwyższym saldem:");
+                        najbogatsze.PokazDane();
+                    }
+                    break;
+                case "0":
+                    return;
+                default:
+                    Console.WriteLine("Nieprawidłowa opcja.");
+                    break;
+            }
+        }
+    }
+
+    static KontoBankowe? WybierzKonto(Bank bank, string tekst)
+    {
+        Console.Write(tekst);
+        KontoBankowe? konto = bank.ZnajdzKonto(Console.ReadLine() ?? "");
+        if (konto == null) Console.WriteLine("Nie znaleziono konta.");
+        return konto;
+    }
+
+    static bool WczytajKwote(string tekst, out decimal kwota)
+    {
+        Console.Write(tekst);
+        string? wejscie = Console.ReadLine()?.Replace(',', '.').Trim();
+        if (decimal.TryParse(wejscie, NumberStyles.Number, CultureInfo.InvariantCulture, out kwota) && kwota > 0)
+        {
+            return true;
+        }
+        Console.WriteLine("Podaj poprawną kwotę większą od zera.");
+        kwota = 0;
+        return false;
+    }
+}
